@@ -1,0 +1,25 @@
+#!/bin/sh
+
+shly_help() {
+    printf '%s\n' 'Usage: shly <command>' '' \
+        '  help    Show this help' \
+        '  init    Create shly.env in the current directory'
+}
+
+shly_init() (
+    if [ -e shly.env ] || [ -L shly.env ]; then
+        printf '%s\n' 'shly.env already exists.' >&2
+        exit 1
+    fi
+    set -C
+    # shellcheck disable=SC2016
+    printf '%s\n' '# Project environment definitions.' \
+        'shly_project_environment() { [ "$1" = default ]; }' > shly.env || exit 1
+    printf '%s\n' 'Created shly.env.'
+)
+
+case $#:${1-} in
+    0:|1:help|1:--help|1:-h) shly_help ;;
+    1:init) shly_init ;;
+    *) shly_help >&2; exit 2 ;;
+esac

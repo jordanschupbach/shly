@@ -19,10 +19,10 @@ shly_install=$(curl -qfsSL https://raw.githubusercontent.com/jordanschupbach/shl
 
 With `wget`, replace `curl -qfsSL` with `wget -qO-`.
 
-The command loads shly immediately and adds a startup hook for your login shell
-(`$SHELL`). Bash and Zsh load it in new interactive shells. Other POSIX shells
-load it through `~/.profile` at login. Shell scripts can load it explicitly with
-`. "$HOME/.local/share/shly/shly.sh"`.
+The installer makes `shly` available immediately and adds a startup hook for
+your login shell (`$SHELL`). Bash and Zsh load it in new interactive shells.
+Other POSIX shells load it through `~/.profile` at login. Shell scripts can
+load the library with `. "$HOME/.local/share/shly/shly.sh"`.
 
 ### Windows
 
@@ -33,13 +33,25 @@ Paste this command into Command Prompt on a Windows installation with the
 curl.exe -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/install.cmd -o "%TEMP%\shly-install.cmd" && "%TEMP%\shly-install.cmd"
 ```
 
-Open a new Command Prompt to load `%LOCALAPPDATA%\shly\shly.cmd` through your
-user AutoRun setting. If you already have a user AutoRun command, the installer
-preserves it and prints the line to add to your existing startup script. The
-Windows library is currently a placeholder.
+Open a new Command Prompt to use `shly`. Your user AutoRun setting adds
+`%LOCALAPPDATA%\shly` to `PATH`. If you already have a user AutoRun command,
+the installer preserves it and prints the line to add to your existing startup
+script. Project environments run through the POSIX shell library on Linux
+and macOS.
 
 Both commands install for your user account. Run the same command again to
 update shly from `main`.
+
+## Command line
+
+```text
+shly help
+shly init
+```
+
+Run `shly init` in your project directory to create a `shly.env` with an empty
+`default` environment. Edit it to [declare your project’s tools](#project-environments).
+If `shly.env` already exists, `init` exits with an error and preserves the file.
 
 ## Examples
 
