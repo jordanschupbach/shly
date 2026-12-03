@@ -9,6 +9,59 @@ and dependency requirements.
 
 ## Install shly
 
+### NixOS and Home Manager
+
+Add shly to your configuration's `flake.nix` inputs. The `follows` line uses
+the Nixpkgs revision from your configuration.
+
+```nix
+inputs.shly = {
+  url = "github:jordanschupbach/shly";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Expose `inputs` in your `outputs` function with
+`outputs = inputs@{ nixpkgs, ... }: { ... };`. On NixOS, add
+`specialArgs = { inherit inputs; };` to your `nixpkgs.lib.nixosSystem` call.
+For a system-wide install, add the package to `configuration.nix`, merging it into your existing
+`environment.systemPackages` list.
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  environment.systemPackages = [
+    inputs.shly.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+For a per-user install, pass `inputs` to Home Manager with
+`home-manager.extraSpecialArgs = { inherit inputs; };` in your NixOS
+configuration. With standalone Home Manager, set
+`extraSpecialArgs = { inherit inputs; };` in the `homeManagerConfiguration`
+call instead. Add this to your `home.nix` and merge the package into your
+existing `home.packages` list. If Home Manager manages Bash, the optional
+`initExtra` setting loads the library functions in interactive shells.
+[Home Manager NixOS setup](https://nix-community.github.io/home-manager/installation/nixos.html), [standalone setup](https://nix-community.github.io/home-manager/nix-flakes/standalone.html).
+
+```nix
+{ inputs, pkgs, ... }:
+let
+  shly = inputs.shly.packages.${pkgs.stdenv.hostPlatform.system}.default;
+in
+{
+  home.packages = [ shly ];
+  programs.bash.initExtra = ''
+    . "${shly}/share/shly/shly.sh"
+  '';
+}
+```
+
+Apply your configuration with `sudo nixos-rebuild switch --flake .#HOST`,
+or `home-manager switch --flake .#PROFILE` for standalone Home Manager.
+Replace `HOST` or `PROFILE` with your configuration name, then run `shly help`.
+
 ### Linux and macOS
 
 Paste this command into Bash, Zsh, or a POSIX shell.
