@@ -1,0 +1,154 @@
+# shly
+
+shly is a public-domain library of shell scripts. It's intended for tooling to
+set up environments and perform common tasks in a shell environment. The library
+is designed to be simple, modular, and easy to use.
+
+See [shly development instructions](AGENTS.md) for platform compatibility
+and dependency requirements.
+
+## Install shly
+
+### Linux and macOS
+
+Paste this command into Bash, Zsh, or a POSIX shell.
+
+```sh
+shly_install=$(curl -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/install.sh) && eval "$shly_install"
+```
+
+With `wget`, replace `curl -qfsSL` with `wget -qO-`.
+
+The command loads shly immediately and adds a startup hook for your login shell
+(`$SHELL`). Bash and Zsh load it in new interactive shells. Other POSIX shells
+load it through `~/.profile` at login. Shell scripts can load it explicitly with
+`. "$HOME/.local/share/shly/shly.sh"`.
+
+### Windows
+
+Paste this command into Command Prompt on a Windows installation with the
+[included `curl.exe`](https://learn.microsoft.com/en-us/windows/curl/).
+
+```bat
+curl.exe -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/install.cmd -o "%TEMP%\shly-install.cmd" && "%TEMP%\shly-install.cmd"
+```
+
+Open a new Command Prompt to load `%LOCALAPPDATA%\shly\shly.cmd` through your
+user AutoRun setting. If you already have a user AutoRun command, the installer
+preserves it and prints the line to add to your existing startup script. The
+Windows library is currently a placeholder.
+
+Both commands install for your user account. Run the same command again to
+update shly from `main`.
+
+## Examples
+
+`shly_has_executable` checks for an executable file on `PATH` or at an explicit
+path. The [build tool example](examples/has_build_tool.sh) checks for `make`
+and `cmake`. Run it from the repository root with either command.
+
+```sh
+sh examples/has_build_tool.sh
+. ./examples/has_build_tool.sh
+```
+
+## Installing CMake projects
+
+Source shly, pick a user-owned installation prefix, and install CMake there.
+
+```sh
+. ./src/shly.sh
+prefix="$HOME/.local"
+shly_install_cmake "$prefix" && "$prefix/bin/cmake" --version
+```
+
+`shly_install_cmake` exposes CMake at `PREFIX/bin/cmake` and reuses it on
+subsequent calls. It downloads and verifies a Kitware binary for x86-64 or
+arm64 Linux or macOS.
+The download path requires `curl`, a `tar` that can unpack gzip archives, and
+either `sha256sum` or `shasum`. The binary needs a compatible system runtime.
+
+`shly_install_cmake_project` accepts a local source directory, or a Git
+repository with `--git`. It uses CMake from the prefix or `PATH` and installs
+CMake into the prefix if needed. Arguments after the prefix go to CMake's
+configure step.
+
+```sh
+# Local checkout
+shly_install_cmake_project ./my-project "$prefix" -DCMAKE_BUILD_TYPE=Release
+
+# Git repository
+shly_install_cmake_project --git "$repository_url" "$prefix"
+```
+
+The project needs its own build backend and dependencies, such as Make or
+Ninja, a compiler, and any libraries it uses. Git is needed for `--git`.
+
+## User store and environments
+
+The store defaults to `$HOME/.shly`. Export `SHLY_STORE_DIR` to use a different
+absolute path. shly creates the store with mode `0700` and checks that the
+current user owns it. Store operations run without root access.
+
+```sh
+. ./src/shly.sh
+shly_store_install cmake@bootstrap-1 shly_install_cmake
+shly_env_define build cmake@bootstrap-1
+shly_env_run build cmake --version
+```
+
+Use `shly_store_install NAME@VERSION INSTALLER [ARGS...]` with any shell
+function or command that takes an install prefix as its first argument.
+The installer should write to that prefix and return a nonzero status if
+installation fails. shly publishes the prefix only after a successful install
+and reuses it on future calls with the same ID. The version is a label you
+choose, so use a new ID for a new release or build and pin the source in your
+installer when you need reproducibility.
+
+An environment records the package IDs you pass to
+`shly_env_define NAME [NAME@VERSION...]`. Those packages must already exist
+in the store. Names and versions start with a lowercase letter or digit and
+can also contain dots, underscores, plus signs, and hyphens. A new declaration
+with the same environment name replaces the previous one. `shly_env_run`
+prepends the declared `bin` directories to `PATH` in order for a single
+command. Use `shly_env_run build sh` to open a shell in the environment.
+
+To install a CMake project into the store using your build environment, wrap
+the project installer so the prefix goes in the right argument position.
+
+```sh
+install_project() {
+    shly_install_cmake_project --git "$2" "$1"
+}
+
+shly_env_run build shly_store_install my-project@1.0.0 install_project "$repository_url"
+shly_env_define run my-project@1.0.0
+shly_env_run run my-project
+```
+
+## Project environments
+
+[shly.env](shly.env) declares this repository's `default` environment with GNU
+Make 4.4.1 and CMake 4.5.0. The first run installs missing packages into the
+user store through `shly_install_make` and `shly_install_cmake`. Both installers
+verify their downloads. On x86-64 and arm64 Linux, shly installs Make and its
+musl loader from Alpine packages. On macOS, shly builds Make from GNU's source
+archive with a local C compiler. CMake uses Kitware's binary distribution, with
+a host glibc launcher on Linux systems that need it.
+
+Run a command from the repository root with POSIX `sh`.
+
+```sh
+. ./src/shly.sh
+shly_env_run_file ./shly.env default sh examples/has_build_tool.sh
+```
+
+With direnv, run `direnv allow .` to load the same `default` environment when
+you enter the checkout. Changes to `shly.env` or `src/shly.sh` trigger a reload.
+
+A project environment file is a trusted POSIX shell file that defines
+`shly_project_environment`. Use a `case` on its first argument to select a
+name, then call `shly_env_package NAME@VERSION INSTALLER [ARGS...]` once for each
+package in `PATH` order. Chain package calls with `&&` to propagate failures.
+`shly_env_file_path FILE NAME` prints the colon-separated `bin` directories for
+shell integrations. Environment names in the file are local to that file.
