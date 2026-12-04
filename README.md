@@ -109,8 +109,8 @@ If `shly.env` already exists, `init` exits with an error and preserves the file.
 ### Install and select tools
 
 On Linux and macOS, `shly install` fetches the requested package's recipe from
-the [shly Git repository](recipes/). The repository includes recipes for CMake,
-GNU Make, GCC, Clang, and Ninja. Choose one scope:
+the shly Git repository. See the [available recipes](#available-recipes) for
+package names. Choose one scope:
 
 ```sh
 shly install cmake --project
@@ -162,6 +162,48 @@ prefix by an older recipe may need manual cleanup. Uninstall works offline and
 keeps cached build dependencies. Run `shly which cmake` to see whether another
 scope still provides it.
 
+### Available recipes
+
+Use the package name with `shly install PACKAGE --project`. The command aliases
+shown below are installed alongside their packages. Prebuilt recipes verify
+the upstream release files with pinned SHA-256 checksums and select an archive
+or executable for x86-64 or arm64 on Linux or macOS. The GitHub CLI release on
+macOS uses the system `unzip` command.
+
+| Package | Use |
+| --- | --- |
+| `cmake`, `make`, `ninja` | Configure and build software |
+| `gcc`, `clang` | Compile C and C++. The GCC recipe targets Linux |
+| `just` | Run project commands from a `justfile` |
+| `task` | Run tasks from a Taskfile |
+| `watchexec` | Rerun commands when files change |
+| `ripgrep` | Search files by pattern with `rg` |
+| `fd` | Find files and directories |
+| `fzf` | Select items with fuzzy search |
+| `zoxide` | Jump to frequently used directories |
+| `bat` | View files with syntax highlighting |
+| `jq` | Query and transform JSON |
+| `yq` | Query and transform YAML |
+| `sd` | Find and replace text |
+| `glow` | Read Markdown in the terminal |
+| `gh` | Work with GitHub repositories, issues, and pull requests |
+| `lazygit` | Use Git from a terminal interface |
+| `shellcheck` | Analyze shell scripts |
+| `shfmt` | Format shell scripts |
+| `ruff` | Lint and format Python |
+| `golangci-lint` | Run Go linters |
+| `uv` | Manage Python projects and dependencies, or run tools with `uvx` |
+| `zellij` | Manage terminal panes and sessions |
+| `starship` | Customize the shell prompt |
+| `direnv` | Load project-specific shell environments |
+| `chezmoi` | Manage dotfiles |
+| `bottom` | Monitor system resources with `btm` |
+| `dust` | Inspect disk usage |
+| `hyperfine` | Benchmark commands |
+| `age` | Encrypt files and generate keys with `age-keygen` |
+| `dufs` | Serve files over HTTP |
+| `mkcert` | Generate certificates for local HTTPS development |
+
 ### Recipes
 
 Each package has a directory under `recipes/`. Its `version` file contains the
@@ -173,6 +215,10 @@ Publish a new version when changing a recipe and keep older files available
 for projects that declare them. Recipes can use `shly__extract_archive URL
 DIGEST DIRECTORY [MEMBER...]` to download and verify archives using a SHA-256
 hash or `sha512:HASH`.
+
+For a standalone executable or executables inside an archive, use
+`shly__install_release_tool PREFIX PROGRAM URL DIGEST [MEMBER...]`. The first
+archive member becomes `PROGRAM`. Additional members keep their filenames.
 
 A recipe can also define `shly_recipe_dependencies`. Print one pinned package
 ID per line in the order its tools should appear on `PATH`.

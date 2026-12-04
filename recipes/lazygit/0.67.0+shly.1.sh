@@ -1,0 +1,24 @@
+shly_recipe_install() (
+    case $(uname -s):$(uname -m) in
+        Linux:x86_64)
+            asset=lazygit_0.67.0_linux_x86_64.tar.gz
+            digest=0347b058ceccd067f412e6db1a40217a4161fca53663183ffe34d0ac429a3f87
+            ;;
+        Linux:aarch64|Linux:arm64)
+            asset=lazygit_0.67.0_linux_arm64.tar.gz
+            digest=9d526b51c288110f5bf5d799075ba877705d350ca19537d2b8d8a7c8e5c2b1db
+            ;;
+        Darwin:x86_64)
+            asset=lazygit_0.67.0_darwin_x86_64.tar.gz
+            digest=3038d8745ae35bba758351995967db76e7c5e8b88da80d0f86fb4f55211754eb
+            ;;
+        Darwin:arm64)
+            asset=lazygit_0.67.0_darwin_arm64.tar.gz
+            digest=aa022063125f758ba32acde9f983d86cf61ed29251bc591e15c663ff9db97f08
+            ;;
+        *) printf '%s\n' 'No lazygit release is available for this platform.' >&2; exit 1 ;;
+    esac
+
+    shly__install_release_tool "$1" lazygit \
+        "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/$asset" "$digest" lazygit
+)

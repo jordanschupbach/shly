@@ -301,26 +301,23 @@ shly_env_run_file() (
     "$@"
 )
 
-# Download a checksum-pinned HTTPS archive and extract it into DIRECTORY.
-# Usage: shly__extract_archive URL DIGEST DIRECTORY [MEMBER...]
+# Download a checksum-pinned HTTPS file.
+# Usage: shly__download_verified URL DIGEST FILE
 # DIGEST is a SHA-256 hash or sha512:HASH.
-shly__extract_archive() (
+shly__download_verified() (
     url=$1
     digest=$2
-    directory=$3
-    shift 3
-    archive=${url##*/}
-    download=$directory/$archive
+    download=$3
 
-    if ! shly_has_executable curl || ! shly_has_executable tar; then
-        printf '%s\n' 'Downloading an archive requires curl and tar.' >&2
+    if ! shly_has_executable curl; then
+        printf '%s\n' 'Downloading a release requires curl.' >&2
         exit 1
     fi
     bits=256
     case $digest in sha512:*) bits=512; digest=${digest#sha512:} ;; esac
     checksum_tool=sha${bits}sum
     if ! shly_has_executable "$checksum_tool" && ! shly_has_executable shasum; then
-        printf 'Verifying an archive requires %s or shasum.\n' "$checksum_tool" >&2
+        printf 'Verifying a download requires %s or shasum.\n' "$checksum_tool" >&2
         exit 1
     fi
 
@@ -331,11 +328,66 @@ shly__extract_archive() (
         checksum=$(command shasum -a "$bits" < "$download") || exit 1
     fi
     if [ "${checksum%% *}" != "$digest" ]; then
-        printf 'SHA-%s verification failed for %s\n' "$bits" "$archive" >&2
+        printf 'SHA-%s verification failed for %s\n' "$bits" "${url##*/}" >&2
         exit 1
     fi
-    command tar -xf "$download" -C "$directory" "$@" || exit 1
+)
+
+# Extract selected members from a checksum-pinned HTTPS archive.
+# Usage: shly__extract_archive URL DIGEST DIRECTORY [MEMBER...]
+shly__extract_archive() (
+    url=$1
+    digest=$2
+    directory=$3
+    shift 3
+    archive=${url##*/}
+    download=$directory/$archive
+    case $archive in *.zip) extractor=unzip ;; *) extractor=tar ;; esac
+    if ! shly_has_executable "$extractor"; then
+        printf 'Extracting %s requires %s.\n' "$archive" "$extractor" >&2
+        exit 1
+    fi
+    shly__download_verified "$url" "$digest" "$download" || exit "$?"
+    case $extractor in
+        unzip) command unzip -q "$download" "$@" -d "$directory" || exit 1 ;;
+        tar) command tar -xf "$download" -C "$directory" "$@" || exit 1 ;;
+    esac
     rm "$download"
+)
+
+# Install a standalone release executable, or selected executables from an archive.
+# The first member becomes PROGRAM. Additional members keep their names.
+# Usage: shly__install_release_tool PREFIX PROGRAM URL DIGEST [MEMBER...]
+shly__install_release_tool() (
+    bin=$1/bin
+    program=$2
+    url=$3
+    digest=$4
+    shift 4
+    mkdir -p "$bin" || exit 1
+    stage=$(shly__work_dir "$bin") || exit 1
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+
+    if [ "$#" -eq 0 ]; then
+        shly__download_verified "$url" "$digest" "$stage/$program" || exit "$?"
+    else
+        mkdir "$stage/archive" && shly__extract_archive "$url" "$digest" "$stage/archive" "$@" || exit "$?"
+        mv "$stage/archive/$1" "$stage/$program" || exit 1
+        shift
+        for member do
+            mv "$stage/archive/$member" "$stage/${member##*/}" || exit 1
+            chmod 755 "$stage/${member##*/}" || exit 1
+        done
+    fi
+    chmod 755 "$stage/$program" || exit 1
+    if ! ln "$stage/$program" "$bin" 2>/dev/null; then
+        shly_has_executable "$bin/$program"
+        exit "$?"
+    fi
+    for member do
+        ln "$stage/${member##*/}" "$bin" 2>/dev/null || :
+    done
 )
 
 # Quote a literal path for a generated POSIX shell launcher.
