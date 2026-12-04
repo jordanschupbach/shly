@@ -46,7 +46,7 @@ cat > "$fixture/recipes/example-tool/1.0.sh" <<'EOF'
 shly_recipe_install() {
     mkdir -p "$1/bin" &&
         printf '%s\n' '#!/bin/sh' 'printf "%s\n" custom' > "$1/bin/example-tool" &&
-        chmod +x "$1/bin/example-tool"
+        chmod +x "$1/bin/example-tool" && ln -s example-tool "$1/bin/companion"
 }
 EOF
 
@@ -59,7 +59,7 @@ cd "$fixture/outside"
 [ "$(SHLY_TEST_FLAVOR=global "$cli" install cmake --global)" = "$SHLY_GLOBAL_PREFIX/bin/cmake" ]
 [ "$("$cli" run cmake --version)" = 'global
 --version' ]
-set -- "$SHLY_GLOBAL_PREFIX/lib/shly/"*
+set -- "$SHLY_GLOBAL_PREFIX/lib/shly/installed/cmake/payload/lib/shly/"*
 [ "$(find "$1" -prune -perm 0755 -print)" = "$1" ]
 
 [ "$(SHLY_TEST_FLAVOR=user "$cli" install cmake --local)" = "$HOME/.local/bin/cmake" ]
@@ -111,16 +111,55 @@ cd nested
 status=0
 "$cli" run sh -c 'exit 42' || status=$?
 [ "$status" -eq 42 ]
+cd ..
+SHLY_TEST_RECIPES=$fixture/unavailable "$cli" uninstall cmake --project
+[ -x "$project_cmake" ]
+if grep -q '# shly-managed$' shly.env; then exit 1; fi
+grep -Fq 'shly_env_package cmake@legacy false' shly.env
+[ "$(shly_env_run_file ./shly.env other legacy-probe)" = legacy ]
 
 cd "$fixture/outside"
 [ "$("$cli" run cmake --version)" = 'user
 --version' ]
 SHLY_RECIPE_SOURCE=$fixture/recipes "$cli" install example-tool --local >/dev/null
 [ "$("$cli" run example-tool)" = custom ]
+[ "$("$cli" run companion)" = custom ]
+ln -s "$HOME/.local/lib/shly/installed/example-tool/payload/bin/example-tool" "$HOME/.local/bin/user-alias"
+SHLY_TEST_RECIPES=$fixture/unavailable "$cli" uninstall example-tool --local
+[ ! -L "$HOME/.local/bin/example-tool" ]
+[ ! -L "$HOME/.local/bin/companion" ]
+[ -L "$HOME/.local/bin/user-alias" ]
+[ ! -e "$HOME/.local/lib/shly/installed/example-tool" ]
+"$cli" install example-tool --local >/dev/null
+rm "$HOME/.local/bin/companion"
+cp "$SHLY_LEGACY_PROBE" "$HOME/.local/bin/companion"
+"$cli" uninstall example-tool --local
+[ "$("$HOME/.local/bin/companion")" = legacy ]
 
 # A project installation can also initialize a directory on its own.
 SHLY_TEST_FLAVOR=new-project "$cli" install cmake --project >/dev/null
 [ "$("$cli" run cmake --version)" = 'new-project
 --version' ]
+"$cli" uninstall cmake --project
+"$cli" uninstall cmake --local
+[ "$("$cli" which cmake)" = "$SHLY_GLOBAL_PREFIX/bin/cmake" ]
+"$cli" uninstall cmake --global
+[ ! -L "$SHLY_GLOBAL_PREFIX/bin/cmake" ]
+[ ! -e "$SHLY_GLOBAL_PREFIX/lib/shly/installed/cmake" ]
+
+# Pre-receipt installs used numbered directories and links to published binaries.
+legacy=$SHLY_GLOBAL_PREFIX/lib/shly/shly.123.0
+mkdir -p "$legacy/bin"
+cp "$SHLY_LEGACY_PROBE" "$legacy/bin/old-tool"
+ln -s old-tool "$legacy/bin/old-companion"
+ln -s "$legacy/bin/old-tool" "$SHLY_GLOBAL_PREFIX/bin/old-tool"
+ln -s "$legacy/bin/old-companion" "$SHLY_GLOBAL_PREFIX/bin/old-companion"
+cp "$SHLY_LEGACY_PROBE" "$SHLY_GLOBAL_PREFIX/bin/untracked"
+if "$cli" uninstall untracked --global; then exit 1; fi
+[ -x "$SHLY_GLOBAL_PREFIX/bin/untracked" ]
+"$cli" uninstall old-tool --global
+[ ! -L "$SHLY_GLOBAL_PREFIX/bin/old-tool" ]
+[ ! -L "$SHLY_GLOBAL_PREFIX/bin/old-companion" ]
+[ ! -e "$legacy" ]
 
 printf '%s\n' 'Scoped CLI installation tests passed'

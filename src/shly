@@ -6,6 +6,8 @@ shly_help() {
         '  init    Create shly.env in the current directory' \
         '  install PACKAGE --project|--local|--global' \
         '          Install a package recipe into the selected scope' \
+        '  uninstall PACKAGE --project|--local|--global' \
+        '          Remove a package from the selected scope' \
         '  which PROGRAM       Print the selected executable path' \
         '  run PROGRAM [ARGS]  Run with project, user, and global tools on PATH'
 }
@@ -50,15 +52,25 @@ shly_prefix() {
     return 2
 }
 
-shly_install_project_package() (
+shly_update_project_package() (
+    action=$1
+    selection=$2
+    program=${selection%%@*}
     project=$(pwd -P) || exit 1
     file=${project%/}/shly.env
+    if [ "$action" = uninstall ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then
+        printf 'No shly-managed project entry for %s.\n' "$program" >&2
+        exit 1
+    fi
     SHLY_STORE_DIR=${project%/}/.shly
     export SHLY_STORE_DIR
     store=$(shly__store_root create) || exit "$?"
-    prefix=$(shly_store_install "$1" shly_install_recipe "$1") || exit "$?"
-    program=${1%%@*}
-    shly_has_executable "$prefix/bin/$program" || exit 1
+    declaration=
+    if [ "$action" = install ]; then
+        prefix=$(shly_store_install "$selection" shly_install_recipe "$selection") || exit "$?"
+        shly_has_executable "$prefix/bin/$program" || exit 1
+        declaration="shly_project_package $selection shly_install_recipe $selection || return \$? # shly-managed"
+    fi
 
     lock=$store/.environment-lock
     if ! mkdir -m 700 "$lock"; then
@@ -80,46 +92,179 @@ shly_install_project_package() (
         shly_write_project > "$source_file" || exit 1
     fi
 
-    declaration="shly_project_package $1 shly_install_recipe $1 || return \$? # shly-managed"
+    status=0
     awk -v program="$program" -v declaration="$declaration" '
         NR == 1 && /^#!/ { print; next }
-        !inserted { print declaration; inserted = 1 }
-        /^shly_project_package / && index($2, program "@") == 1 && $NF == "shly-managed" { next }
+        declaration != "" && !inserted { print declaration; inserted = 1 }
+        /^shly_project_package / && index($2, program "@") == 1 && $NF == "shly-managed" { removed = 1; next }
         { print }
-        END { if (!inserted) print declaration }
-    ' "$source_file" > "$lock/shly.env" && sh -n "$lock/shly.env" || exit 1
+        END {
+            if (declaration != "" && !inserted) print declaration
+            if (declaration == "" && !removed) exit 3
+        }
+    ' "$source_file" > "$lock/shly.env" || status=$?
+    if [ "$status" -eq 3 ]; then
+        printf 'No shly-managed project entry for %s.\n' "$program" >&2
+        exit 1
+    fi
+    [ "$status" -eq 0 ] && sh -n "$lock/shly.env" || exit 1
 
     if ! cmp -s "$file" "$lock/shly.env"; then
         mv -f "$lock/shly.env" "$file" || exit 1
     fi
-    printf '%s\n' "$prefix/bin/$program"
+    if [ "$action" = install ]; then
+        printf '%s\n' "$prefix/bin/$program"
+    else
+        printf 'Removed %s from %s.\n' "$program" "$file"
+    fi
 )
 
-shly_install() (
+shly_scoped_record_id() (
+    if [ ! -d "$1" ] || [ -L "$1" ] || [ ! -f "$1/id" ] || [ -L "$1/id" ]; then
+        exit 1
+    fi
+    IFS= read -r package_id < "$1/id" || exit 1
+    shly__valid_package_id "$package_id" && [ "${package_id%%@*}" = "$2" ] || exit 1
+    printf '%s\n' "$package_id"
+)
+
+# Older recipes published links into numbered work directories under lib/shly.
+shly_legacy_directory() (
+    [ -L "$1/bin/$2" ] || exit 1
+    target=$(readlink -n "$1/bin/$2" && printf '.') || exit 1
+    target=${target%.}
+    root=$1/lib/shly
+    case $target in
+        "$root"/shly.*/bin/"$2") ;;
+        *) exit 1 ;;
+    esac
+    relative=${target#"$root"/}
+    case /$relative/ in */../*|*/./*) exit 1 ;; esac
+    directory=$root/${relative%%/*}
+    suffix=${relative%%/*}
+    suffix=${suffix#shly.}
+    [ "${suffix%.*}" != "$suffix" ] && [ ! -L "$directory" ] || exit 1
+    for component in "${suffix%.*}" "${suffix##*.}"; do
+        case $component in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    if [ -e "$directory" ] && [ ! -d "$directory" ]; then
+        exit 1
+    fi
+    printf '%s\n' "$directory"
+)
+
+# Remove only links we can associate with the selected package directory.
+shly_remove_scoped_links() (
+    for entry in "$1/bin/"* "$1/bin/".[!.]* "$1/bin/"..?*; do
+        [ -L "$entry" ] || continue
+        [ "$entry" != "${3-}" ] || continue
+        target=$(readlink -n "$entry" && printf '.') || exit 1
+        target=${target%.}
+        case $target in
+            "$2/${entry##*/}"|"$2"/*/"${entry##*/}") rm -f "$entry" || exit 1 ;;
+        esac
+    done
+)
+
+shly_update_scoped_package() (
+    action=$1
+    program=$2
+    prefix=$3
+    if [ "$4" = --global ]; then
+        umask 022
+        shly__public_install=1
+    fi
+    root=$prefix/lib/shly
+    state=$root/installed
+    record=$state/$program
+    payload=$record/payload
+    executable=$prefix/bin/$program
+
+    if [ "$action" = install ] && shly_has_executable "$executable"; then
+        printf '%s\n' "$executable"
+        exit 0
+    fi
+    if [ "$action" = uninstall ] && [ ! -e "$record" ] && [ ! -L "$record" ] && [ ! -L "$executable" ]; then
+        printf 'No shly-owned installation of %s at %s.\n' "$program" "$prefix" >&2
+        exit 1
+    fi
+    shly__store_subdir "$root" && shly__store_subdir "$state" || exit 1
+    lock=$state/.lock
+    if ! mkdir -m 700 "$lock"; then
+        printf 'Cannot lock the shly installation at %s\n' "$prefix" >&2
+        exit 1
+    fi
+    created=0
+    trap '[ "$created" -eq 0 ] || rm -rf "$record"; rmdir "$lock"' 0
+    trap 'exit 1' HUP INT TERM
+
+    if [ "$action" = uninstall ]; then
+        if shly_scoped_record_id "$record" "$program" >/dev/null; then
+            shly_remove_scoped_links "$prefix" "$payload/bin" &&
+                rm -rf "$payload" && rm -f "$record/id" && rmdir "$record" || exit 1
+        elif [ ! -e "$record" ] && [ ! -L "$record" ] &&
+            legacy=$(shly_legacy_directory "$prefix" "$program"); then
+            # Keep the primary link until the legacy payload is removed so a retry can identify it.
+            shly_remove_scoped_links "$prefix" "$legacy" "$executable" &&
+                rm -rf "$legacy" && shly_remove_scoped_links "$prefix" "$legacy" || exit 1
+        else
+            printf 'No shly-owned installation of %s at %s.\n' "$program" "$prefix" >&2
+            exit 1
+        fi
+        printf 'Uninstalled %s from %s.\n' "$program" "$prefix"
+        exit 0
+    fi
+
+    if shly_has_executable "$executable"; then
+        printf '%s\n' "$executable"
+        exit 0
+    fi
+    if [ -e "$record" ] || [ -L "$record" ]; then
+        package_id=$(shly_scoped_record_id "$record" "$program") || {
+            printf 'Cannot use existing package record %s.\n' "$record" >&2
+            exit 1
+        }
+    else
+        package_id=$(shly_recipe_id "$program") || exit "$?"
+        mkdir "$record" || exit 1
+        created=1
+        printf '%s\n' "$package_id" > "$record/id" || exit 1
+    fi
+    shly__store_subdir "$payload" && shly_install_recipe "$payload" "$package_id" || exit "$?"
+    mkdir -p "$prefix/bin" || exit 1
+    # Keep a completed payload available for retry if publishing the link fails.
+    created=0
+    ln -s "$payload/bin/$program" "$prefix/bin" || exit 1
+    for tool in "$payload/bin/"*; do
+        [ "${tool##*/}" != "$program" ] && shly_has_executable "$tool" || continue
+        ln -s "$tool" "$prefix/bin" 2>/dev/null || :
+    done
+    printf '%s\n' "$executable"
+)
+
+shly_change_package() (
     shly_load_library || exit 1
-    if ! shly__valid_label "$1"; then
-        printf 'Invalid shly package name: %s\n' "$1" >&2
+    action=$1
+    program=$2
+    scope=$3
+    if ! shly__valid_label "$program"; then
+        printf 'Invalid shly package name: %s\n' "$program" >&2
         exit 2
     fi
-    case $2 in
+    case $scope in
         --project)
-            package_id=$(shly_recipe_id "$1") || exit "$?"
-            shly_install_project_package "$package_id"
-            exit "$?"
+            selection=$program
+            if [ "$action" = install ]; then
+                selection=$(shly_recipe_id "$program") || exit "$?"
+            fi
+            shly_update_project_package "$action" "$selection"
             ;;
-        --local|--global) prefix=$(shly_prefix "$2") || exit "$?" ;;
+        --local|--global)
+            prefix=$(shly_prefix "$scope") || exit "$?"
+            shly_update_scoped_package "$action" "$program" "$prefix" "$scope"
+            ;;
         *) shly_help >&2; exit 2 ;;
     esac
-    if ! shly_has_executable "$prefix/bin/$1"; then
-        package_id=$(shly_recipe_id "$1") || exit "$?"
-        if [ "$2" = --global ]; then
-            umask 022
-            shly__public_install=1 shly_install_recipe "$prefix" "$package_id" || exit "$?"
-        else
-            shly_install_recipe "$prefix" "$package_id" || exit "$?"
-        fi
-    fi
-    printf '%s\n' "$prefix/bin/$1"
 )
 
 shly_project_path() (
@@ -167,7 +312,7 @@ shly_resolve() (
 case $#:${1-} in
     0:|1:help|1:--help|1:-h) shly_help ;;
     1:init) shly_init ;;
-    3:install) shly_install "$2" "$3" ;;
+    3:install|3:uninstall) shly_change_package "$@" ;;
     2:which|[2-9]:run|[1-9][0-9]*:run) shly_resolve "$@" ;;
     *) shly_help >&2; exit 2 ;;
 esac

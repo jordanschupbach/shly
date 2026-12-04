@@ -110,7 +110,7 @@ If `shly.env` already exists, `init` exits with an error and preserves the file.
 
 On Linux and macOS, `shly install` fetches the requested package's recipe from
 the [shly Git repository](recipes/). The repository includes recipes for CMake,
-GNU Make, GCC, and Clang. Choose one scope:
+GNU Make, GCC, Clang, and Ninja. Choose one scope:
 
 ```sh
 shly install cmake --project
@@ -139,6 +139,28 @@ install missing declared dependencies when loaded.
 shly which cmake
 shly run cmake --version
 ```
+
+### Uninstall tools
+
+On Linux and macOS, choose the same scope you installed into.
+
+```sh
+shly uninstall cmake --project
+shly uninstall cmake --local
+shly uninstall cmake --global
+```
+
+`--project` removes the shly-managed declaration from the current directory's
+`shly.env`. The versioned package remains cached in `.shly` for other
+environments and dependencies. Edit `shly.env` directly to remove a hand-written
+declaration.
+
+`--local` and `--global` remove the package and the commands shly linked into
+the selected prefix. Older installations can be removed when their executable
+links identify a shly package directory. Packages installed directly into the
+prefix by an older recipe may need manual cleanup. Uninstall works offline and
+keeps cached build dependencies. Run `shly which cmake` to see whether another
+scope still provides it.
 
 ### Recipes
 
@@ -200,6 +222,18 @@ On macOS, use the Xcode command-line tools. On NixOS, run from a development
 shell that provides the host toolchain. Archive extraction requires `tar` with
 xz support. These builds take time and several gigabytes of scratch space.
 Set `SHLY_BUILD_JOBS` to change the default of two parallel jobs.
+
+#### Ninja
+
+```sh
+shly install ninja --project
+shly run ninja --version
+```
+
+The [Ninja recipe](recipes/ninja/1.13.2+shly.1.sh) builds from source on x86-64
+and arm64 Linux and macOS. It uses the CMake and GNU Make recipes and needs a
+working host C++ toolchain. On NixOS, run the install from a development shell
+that provides the compiler and linker.
 
 ## Examples
 
