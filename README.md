@@ -109,8 +109,8 @@ If `shly.env` already exists, `init` exits with an error and preserves the file.
 ### Install and select tools
 
 On Linux and macOS, `shly install` fetches the requested package's recipe from
-the [shly Git repository](recipes/). The repository includes recipes for CMake
-and GNU Make. Choose one scope:
+the [shly Git repository](recipes/). The repository includes recipes for CMake,
+GNU Make, GCC, and Clang. Choose one scope:
 
 ```sh
 shly install cmake --project
@@ -149,7 +149,22 @@ and provides its executable at `PREFIX/bin/<package>`. For example, see the
 [CMake recipe](recipes/cmake/4.5.0%2Bshly.1.sh) and [Make recipe](recipes/make/4.4.1%2Bshly.1.sh).
 Publish a new version when changing a recipe and keep older files available
 for projects that declare them. Recipes can use `shly__extract_archive URL
-SHA256 DIRECTORY [MEMBER...]` to download and verify archives.
+DIGEST DIRECTORY [MEMBER...]` to download and verify archives using a SHA-256
+hash or `sha512:HASH`.
+
+A recipe can also define `shly_recipe_dependencies`. Print one pinned package
+ID per line in the order its tools should appear on `PATH`.
+
+```sh
+shly_recipe_dependencies() {
+    printf '%s\n' cmake@4.5.0+shly.1 make@4.4.1+shly.1
+}
+```
+
+shly installs dependencies recursively and reuses matching packages in its
+store. Project installs use the project's `.shly` store. Other installs use
+the user store. Dependencies are available on `PATH` while the recipe builds.
+Only the package you request is added to the project's default environment.
 
 By default, shly uses `curl` to read the raw files from the repository's `main`
 branch. Set `SHLY_RECIPE_SOURCE` to the absolute path of a local `recipes/`
@@ -160,6 +175,31 @@ Recipes run as the account invoking shly, so use a repository you trust.
 ```sh
 SHLY_RECIPE_SOURCE="$PWD/recipes" shly install cmake --project
 ```
+
+#### GCC and Clang
+
+```sh
+shly install gcc --project
+shly install clang --project
+shly run clang --version
+```
+
+The [GCC recipe](recipes/gcc/15.2.0+shly.1.sh) builds GCC and G++ on x86-64 and
+arm64 Linux using the GNU Make recipe. The
+[Clang recipe](recipes/clang/21.1.8+shly.1.sh) builds Clang and Clang++ on x86-64
+and arm64 Linux and macOS using the CMake and GNU Make recipes.
+
+Both are native source builds and need a working host C and C++ toolchain,
+including development headers and a linker. GCC requires a C++14 compiler and
+Clang requires a C++17 compiler and a Python 3 interpreter at build time.
+[GCC prerequisites](https://gcc.gnu.org/install/prerequisites.html),
+[LLVM build requirements](https://releases.llvm.org/21.1.0/docs/GettingStarted.html),
+[LLVM's Python requirement](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.8/llvm/CMakeLists.txt#L920-L930).
+
+On macOS, use the Xcode command-line tools. On NixOS, run from a development
+shell that provides the host toolchain. Archive extraction requires `tar` with
+xz support. These builds take time and several gigabytes of scratch space.
+Set `SHLY_BUILD_JOBS` to change the default of two parallel jobs.
 
 ## Examples
 

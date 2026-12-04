@@ -301,8 +301,9 @@ shly_env_run_file() (
     "$@"
 )
 
-# Download a SHA-256-pinned HTTPS archive and extract it into DIRECTORY.
-# Usage: shly__extract_archive URL SHA256 DIRECTORY [MEMBER...]
+# Download a checksum-pinned HTTPS archive and extract it into DIRECTORY.
+# Usage: shly__extract_archive URL DIGEST DIRECTORY [MEMBER...]
+# DIGEST is a SHA-256 hash or sha512:HASH.
 shly__extract_archive() (
     url=$1
     digest=$2
@@ -315,22 +316,25 @@ shly__extract_archive() (
         printf '%s\n' 'Downloading an archive requires curl and tar.' >&2
         exit 1
     fi
-    if ! shly_has_executable sha256sum && ! shly_has_executable shasum; then
-        printf '%s\n' 'Verifying an archive requires sha256sum or shasum.' >&2
+    bits=256
+    case $digest in sha512:*) bits=512; digest=${digest#sha512:} ;; esac
+    checksum_tool=sha${bits}sum
+    if ! shly_has_executable "$checksum_tool" && ! shly_has_executable shasum; then
+        printf 'Verifying an archive requires %s or shasum.\n' "$checksum_tool" >&2
         exit 1
     fi
 
     command curl --proto '=https' --proto-redir '=https' -fsSL -o "$download" "$url" || exit 1
-    if shly_has_executable sha256sum; then
-        checksum=$(command sha256sum < "$download") || exit 1
+    if shly_has_executable "$checksum_tool"; then
+        checksum=$(command "$checksum_tool" < "$download") || exit 1
     else
-        checksum=$(command shasum -a 256 < "$download") || exit 1
+        checksum=$(command shasum -a "$bits" < "$download") || exit 1
     fi
     if [ "${checksum%% *}" != "$digest" ]; then
-        printf 'SHA-256 verification failed for %s\n' "$archive" >&2
+        printf 'SHA-%s verification failed for %s\n' "$bits" "$archive" >&2
         exit 1
     fi
-    command tar -xzf "$download" -C "$directory" "$@" || exit 1
+    command tar -xf "$download" -C "$directory" "$@" || exit 1
     rm "$download"
 )
 
@@ -359,6 +363,45 @@ shly__write_launcher() (
         done
         printf ' "$@"\n'
     } > "$launcher" && chmod +x "$launcher"
+)
+
+# Build into a permanent private directory, then publish the tested compiler.
+# BUILDER receives the install directory, the scratch directory and job count.
+shly__install_built_tool() (
+    prefix=$1
+    program=$2
+    builder=$3
+    shift 3
+    jobs=${SHLY_BUILD_JOBS:-2}
+    case $jobs in ''|*[!0-9]*) jobs=0 ;; esac
+    if ! [ "$jobs" -gt 0 ] 2>/dev/null; then
+        printf '%s\n' 'SHLY_BUILD_JOBS must be a positive integer.' >&2
+        exit 2
+    fi
+    mkdir -p "$prefix/bin" "$prefix/lib/shly" || exit 1
+    artifact=$(shly__work_dir "$prefix/lib/shly") || exit 1
+    work=
+    published=0
+    trap '[ -z "$work" ] || rm -rf "$work"; [ "$published" -eq 1 ] || rm -rf "$artifact"' 0
+    trap 'exit 1' HUP INT TERM
+    work=$(shly__work_dir "${TMPDIR:-/tmp}") || exit 1
+
+    ( "$builder" "$artifact" "$work" "$jobs" ) >&2 || exit "$?"
+    "$artifact/bin/$program" --version >/dev/null || exit 1
+    if [ "${shly__public_install-}" = 1 ]; then
+        chmod 755 "$artifact" || exit 1
+    fi
+    published=1
+    if ! ln -s "$artifact/bin/$program" "$prefix/bin" 2>/dev/null; then
+        published=0
+        shly_has_executable "$prefix/bin/$program"
+        exit "$?"
+    fi
+    for tool do
+        if shly_has_executable "$artifact/bin/$tool"; then
+            ln -s "$artifact/bin/$tool" "$prefix/bin" 2>/dev/null || :
+        fi
+    done
 )
 
 shly__recipe_file() (
@@ -406,6 +449,13 @@ shly_install_recipe() (
         *) prefix=$PWD/$1 ;;
     esac
     package_id=$2
+    case " ${shly__recipe_chain-} " in
+        *" $package_id "*)
+            printf 'Cyclic recipe dependency: %s %s\n' "$shly__recipe_chain" "$package_id" >&2
+            exit 1
+            ;;
+    esac
+    shly__recipe_chain=${shly__recipe_chain:+$shly__recipe_chain }$package_id
     program=${package_id%%@*}
     executable=$prefix/bin/$program
     if shly_has_executable "$executable"; then
@@ -430,8 +480,29 @@ shly_install_recipe() (
             printf 'Recipe %s must define shly_recipe_install.\n' "$package_id" >&2
             return 1
         }
+        shly_recipe_dependencies() { :; }
         # shellcheck source=/dev/null
-        . "$recipe" && shly_recipe_install "$prefix"
+        . "$recipe" || exit "$?"
+        ( shly_recipe_dependencies ) > "$recipe_dir/dependencies" || exit "$?"
+
+        dependency_path=
+        while IFS= read -r dependency <&3 || [ -n "$dependency" ]; do
+            if ! shly__valid_package_id "$dependency"; then
+                printf 'Invalid dependency %s in recipe %s. Expected NAME@VERSION.\n' "$dependency" "$package_id" >&2
+                exit 1
+            fi
+            dependency_prefix=$(shly__public_install=0 shly_store_install \
+                "$dependency" shly_install_recipe "$dependency") || {
+                printf 'Cannot install dependency %s for %s.\n' "$dependency" "$package_id" >&2
+                exit 1
+            }
+            dependency_path=${dependency_path:+$dependency_path:}$dependency_prefix/bin
+        done 3< "$recipe_dir/dependencies"
+        if [ -n "$dependency_path" ]; then
+            PATH=$dependency_path${PATH+:$PATH}
+            export PATH
+        fi
+        shly_recipe_install "$prefix"
     ) || exit "$?"
     if ! shly_has_executable "$executable"; then
         printf 'Recipe %s did not install %s.\n' "$package_id" "$executable" >&2
