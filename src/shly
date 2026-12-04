@@ -5,7 +5,7 @@ shly_help() {
         '  help    Show this help' \
         '  init    Create shly.env in the current directory' \
         '  install PACKAGE --project|--local|--global' \
-        '          Install cmake or make into the selected scope' \
+        '          Install a package recipe into the selected scope' \
         '  which PROGRAM       Print the selected executable path' \
         '  run PROGRAM [ARGS]  Run with project, user, and global tools on PATH'
 }
@@ -56,7 +56,7 @@ shly_install_project_package() (
     SHLY_STORE_DIR=${project%/}/.shly
     export SHLY_STORE_DIR
     store=$(shly__store_root create) || exit "$?"
-    prefix=$(shly_store_install "$@") || exit "$?"
+    prefix=$(shly_store_install "$1" shly_install_recipe "$1") || exit "$?"
     program=${1%%@*}
     shly_has_executable "$prefix/bin/$program" || exit 1
 
@@ -80,7 +80,7 @@ shly_install_project_package() (
         shly_write_project > "$source_file" || exit 1
     fi
 
-    declaration="shly_project_package $1 $2 || return \$? # shly-managed"
+    declaration="shly_project_package $1 shly_install_recipe $1 || return \$? # shly-managed"
     awk -v program="$program" -v declaration="$declaration" '
         NR == 1 && /^#!/ { print; next }
         !inserted { print declaration; inserted = 1 }
@@ -96,22 +96,28 @@ shly_install_project_package() (
 )
 
 shly_install() (
-    case $1 in
-        cmake) package_id=cmake@4.5.0+shly.1; installer=shly_install_cmake ;;
-        make) package_id=make@4.4.1+shly.1; installer=shly_install_make ;;
-        *) printf 'Unknown shly package: %s\n' "$1" >&2; exit 2 ;;
-    esac
     shly_load_library || exit 1
+    if ! shly__valid_label "$1"; then
+        printf 'Invalid shly package name: %s\n' "$1" >&2
+        exit 2
+    fi
     case $2 in
-        --project) shly_install_project_package "$package_id" "$installer"; exit "$?" ;;
+        --project)
+            package_id=$(shly_recipe_id "$1") || exit "$?"
+            shly_install_project_package "$package_id"
+            exit "$?"
+            ;;
         --local|--global) prefix=$(shly_prefix "$2") || exit "$?" ;;
         *) shly_help >&2; exit 2 ;;
     esac
-    if [ "$2" = --global ]; then
-        umask 022
-        shly__public_install=1 "$installer" "$prefix" || exit "$?"
-    else
-        "$installer" "$prefix" || exit "$?"
+    if ! shly_has_executable "$prefix/bin/$1"; then
+        package_id=$(shly_recipe_id "$1") || exit "$?"
+        if [ "$2" = --global ]; then
+            umask 022
+            shly__public_install=1 shly_install_recipe "$prefix" "$package_id" || exit "$?"
+        else
+            shly_install_recipe "$prefix" "$package_id" || exit "$?"
+        fi
     fi
     printf '%s\n' "$prefix/bin/$1"
 )

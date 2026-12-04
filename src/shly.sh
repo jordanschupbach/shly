@@ -361,200 +361,94 @@ shly__write_launcher() (
     } > "$launcher" && chmod +x "$launcher"
 )
 
-# Install GNU Make 4.4.1 under PREFIX.
-# Usage: shly_install_make PREFIX
-shly_install_make() (
-    if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-        printf '%s\n' 'Usage: shly_install_make PREFIX' >&2
+shly__recipe_file() (
+    repository=${SHLY_RECIPE_SOURCE:-https://raw.githubusercontent.com/jordanschupbach/shly/main/recipes}
+    case $repository in
+        https://*)
+            if ! shly_has_executable curl; then
+                printf '%s\n' 'Fetching shly recipes over HTTPS requires curl.' >&2
+                exit 1
+            fi
+            command curl -q --proto '=https' --proto-redir '=https' -fsSL "${repository%/}/$1"
+            ;;
+        /*) cat "${repository%/}/$1" ;;
+        *) printf '%s\n' 'Set SHLY_RECIPE_SOURCE to an HTTPS URL or an absolute recipe directory.' >&2; exit 2 ;;
+    esac
+)
+
+# Print the package ID selected by the recipe repository for NAME.
+# Usage: shly_recipe_id NAME
+shly_recipe_id() (
+    if [ "$#" -ne 1 ] || ! shly__valid_label "$1"; then
+        printf '%s\n' 'Usage: shly_recipe_id NAME' >&2
+        exit 2
+    fi
+    version=$(shly__recipe_file "$1/version") || {
+        printf 'Cannot read the current recipe version for %s.\n' "$1" >&2
+        exit 1
+    }
+    if ! shly__valid_label "$version"; then
+        printf 'Invalid recipe version for %s.\n' "$1" >&2
+        exit 1
+    fi
+    printf '%s@%s\n' "$1" "$version"
+)
+
+# Install a versioned recipe under PREFIX. The recipe defines shly_recipe_install PREFIX.
+# Usage: shly_install_recipe PREFIX NAME@VERSION
+shly_install_recipe() (
+    if [ "$#" -ne 2 ] || [ -z "$1" ] || ! shly__valid_package_id "$2"; then
+        printf '%s\n' 'Usage: shly_install_recipe PREFIX NAME@VERSION' >&2
         exit 2
     fi
     case $1 in
         /*) prefix=$1 ;;
         *) prefix=$PWD/$1 ;;
     esac
-    if shly_has_executable "$prefix/bin/make"; then
+    package_id=$2
+    program=${package_id%%@*}
+    executable=$prefix/bin/$program
+    if shly_has_executable "$executable"; then
         exit 0
     fi
-    if [ -e "$prefix/bin/make" ] || [ -L "$prefix/bin/make" ]; then
-        printf 'Cannot install Make over %s\n' "$prefix/bin/make" >&2
+    if [ -e "$executable" ] || [ -L "$executable" ]; then
+        printf 'Cannot install over %s\n' "$executable" >&2
         exit 1
     fi
 
-    case $(uname -s):$(uname -m) in
-        Linux:x86_64)
-            architecture=x86_64
-            make_digest=5b66eb4c2db0b0452f1c88d19909397f09e72425d1d9769a480d6370d8a9c310
-            musl_digest=359890bc7c4dc5fee7a85192de60a471c987e4664767288578beca60a44db2c8
-            ;;
-        Linux:aarch64|Linux:arm64)
-            architecture=aarch64
-            make_digest=5f9be4c947b967b060ea665907b7d0bf159baf78d6972c9e3e617f2061bbe4a7
-            musl_digest=d616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef
-            ;;
-        *)
-            directory=$(shly__work_dir "${TMPDIR:-/tmp}") || exit 1
-            trap 'rm -rf "$directory"' 0
-            trap 'exit 1' HUP INT TERM
-            shly__extract_archive 'https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz' \
-                'dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3' \
-                "$directory" || exit 1
-            cd "$directory/make-4.4.1" || exit 1
-            # Stage the install so store paths with spaces stay out of compiler flags.
-            ./configure --prefix=/usr/local --without-guile --disable-nls --disable-dependency-tracking &&
-                sh ./build.sh && ./make install "DESTDIR=$directory/package" &&
-                mkdir -p "$prefix" && cp -RP "$directory/package/usr/local/." "$prefix"
-            exit "$?"
-            ;;
-    esac
-
-    mkdir -p "$prefix/bin" "$prefix/lib/shly" || exit 1
-    directory=$(shly__work_dir "$prefix/lib/shly") || exit 1
-    published=0
-    trap '[ "$published" -eq 1 ] || rm -rf "$directory"' 0
+    recipe_dir=$(shly__work_dir "${TMPDIR:-/tmp}") || exit 1
+    trap 'rm -rf "$recipe_dir"' 0
     trap 'exit 1' HUP INT TERM
-
-    repository=https://dl-cdn.alpinelinux.org/alpine/v3.22/main/$architecture
-    loader=lib/ld-musl-$architecture.so.1
-    shly__extract_archive "$repository/make-4.4.1-r3.apk" "$make_digest" "$directory" usr/bin/make &&
-        shly__extract_archive "$repository/musl-1.2.5-r13.apk" "$musl_digest" "$directory" "$loader" &&
-        mkdir "$directory/bin" || exit 1
-    launcher=$directory/bin/make
-    # Recursive make recipes invoke MAKE through PATH, even for prefixes with spaces.
-    shly__write_launcher "$launcher" "$directory/bin" "$directory/$loader" --argv0 make \
-        "$directory/usr/bin/make" && "$launcher" --version >/dev/null || exit 1
-    if [ "${shly__public_install-}" = 1 ]; then
-        chmod 755 "$directory" || exit 1
-    fi
-
-    published=1
-    if ! ln -s "$launcher" "$prefix/bin" 2>/dev/null; then
-        published=0
-        shly_has_executable "$prefix/bin/make" || exit 1
-    fi
-)
-
-# Download and verify one of Kitware's CMake 4.5.0 binary archives.
-shly__download_cmake() (
-    directory=$1
-    version=4.5.0
-    case $(uname -s):$(uname -m) in
-        Linux:x86_64)
-            platform=linux-x86_64
-            digest=81f0d5b0960fb6adc8197030ffc827fba937640d51e73e39e0e9e40d88c66f6f
-            ;;
-        Linux:aarch64|Linux:arm64)
-            platform=linux-aarch64
-            digest=0c8447e7bba9701467b5ac6155d157aa9e309e71af4981f78bd4b9176107f553
-            ;;
-        Darwin:x86_64|Darwin:arm64)
-            platform=macos-universal
-            digest=a645d69fd21e521759cc0c64e7c60462d43faf0c7214ac05f75c80f7c5037dde
-            ;;
-        *)
-            printf '%s\n' 'No bundled CMake download is available for this platform.' >&2
-            exit 1
-            ;;
-    esac
-
-    archive=cmake-$version-$platform
-    shly__extract_archive "https://cmake.org/files/v${version%.*}/$archive.tar.gz" \
-        "$digest" "$directory" || exit 1
-
-    case $platform in
-        macos-universal) printf '%s\n' "$directory/$archive/CMake.app/Contents/bin/cmake" ;;
-        *) printf '%s\n' "$directory/$archive/bin/cmake" ;;
-    esac
-)
-
-# Keep CMake's own tool paths executable on Linux systems without the standard
-# ELF interpreter path. Resolve the host's glibc again after system upgrades.
-shly__wrap_cmake_tools() (
-    bin_directory=$1
-    runtime=$bin_directory/.shly-glibc
-    cat > "$runtime" <<'EOF' || exit 1
-#!/bin/sh
-dependencies=$(ldd /bin/sh 2>/dev/null) || exit 1
-libc=$(printf '%s\n' "$dependencies" | awk '$1 == "libc.so.6" && $2 == "=>" {print $3; exit}')
-case $libc in
-    /*/libc.so.6) library_path=${libc%/*} ;;
-    *) exit 1 ;;
-esac
-for loader in "$library_path"/ld-linux*.so.*; do
-    if [ -x "$loader" ]; then
-        exec "$loader" --library-path "$library_path" "$@"
-    fi
-done
-exit 1
-EOF
-    chmod +x "$runtime" || exit 1
-    for tool in cmake ccmake cpack ctest; do
-        executable=$bin_directory/$tool
-        if shly_has_executable "$executable"; then
-            mv "$executable" "$executable.real" &&
-                shly__write_launcher "$executable" '' "$runtime" "$executable.real" || exit 1
-        fi
-    done
-)
-
-# Install CMake under PREFIX without changing the calling shell or system.
-# Usage: shly_install_cmake PREFIX
-shly_install_cmake() (
-    if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-        printf '%s\n' 'Usage: shly_install_cmake PREFIX' >&2
-        exit 2
-    fi
-    prefix=$1
-    case $prefix in
-        /*) ;;
-        *) prefix=$PWD/$prefix ;;
-    esac
-    if shly_has_executable "$prefix/bin/cmake"; then
-        exit 0
-    fi
-    if [ -e "$prefix/bin/cmake" ] || [ -L "$prefix/bin/cmake" ]; then
-        printf 'Cannot install CMake over %s\n' "$prefix/bin/cmake" >&2
+    recipe=$recipe_dir/recipe.sh
+    if ! shly__recipe_file "$program/${package_id#*@}.sh" > "$recipe"; then
+        printf 'Cannot fetch recipe %s.\n' "$package_id" >&2
         exit 1
     fi
-
-    mkdir -p "$prefix/bin" "$prefix/lib/shly" || exit 1
-    directory=$(shly__work_dir "$prefix/lib/shly") || exit 1
-    published=0
-    trap '[ "$published" -eq 1 ] || rm -rf "$directory"' 0
-    trap 'exit 1' HUP INT TERM
-
-    executable=$(shly__download_cmake "$directory") || exit 1
+    sh -n "$recipe" || exit 1
+    (
+        shly_recipe_install() {
+            printf 'Recipe %s must define shly_recipe_install.\n' "$package_id" >&2
+            return 1
+        }
+        # shellcheck source=/dev/null
+        . "$recipe" && shly_recipe_install "$prefix"
+    ) || exit "$?"
     if ! shly_has_executable "$executable"; then
-        printf '%s\n' 'The CMake archive did not contain an executable.' >&2
+        printf 'Recipe %s did not install %s.\n' "$package_id" "$executable" >&2
         exit 1
     fi
-    bin_directory=${executable%/*}
-    if ! "$executable" --version >/dev/null 2>&1; then
-        if [ "$(uname -s)" != Linux ] || ! shly__wrap_cmake_tools "$bin_directory" ||
-            ! "$executable" --version >/dev/null; then
-            printf '%s\n' 'The downloaded CMake executable could not run on this system.' >&2
-            exit 1
-        fi
-    fi
-    if [ "${shly__public_install-}" = 1 ]; then
-        chmod 755 "$directory" || exit 1
-    fi
-
-    # Publish only after CMake runs. Another installer may win this race.
-    published=1
-    if ! ln -s "$executable" "$prefix/bin" 2>/dev/null; then
-        published=0
-        if shly_has_executable "$prefix/bin/cmake"; then
-            exit 0
-        fi
-        printf 'Could not link CMake into %s/bin\n' "$prefix" >&2
-        exit 1
-    fi
-    for tool in ccmake cpack ctest; do
-        if shly_has_executable "$bin_directory/$tool"; then
-            ln -s "$bin_directory/$tool" "$prefix/bin" 2>/dev/null || :
-        fi
-    done
 )
+
+# Preserve the installer callbacks used by existing scripts and environments.
+shly_install_cmake() {
+    [ "$#" -eq 1 ] || return 2
+    shly_install_recipe "$1" cmake@4.5.0+shly.1
+}
+
+shly_install_make() {
+    [ "$#" -eq 1 ] || return 2
+    shly_install_recipe "$1" make@4.4.1+shly.1
+}
 
 # Build and install a local CMake project or one cloned from Git.
 # Usage: shly_install_cmake_project [--git] SOURCE PREFIX [CMAKE_OPTIONS...]

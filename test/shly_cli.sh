@@ -7,22 +7,47 @@ fixture=$(shly__work_dir "${TMPDIR:-/tmp}")
 trap 'rm -rf "$fixture"' 0
 trap 'exit 1' HUP INT TERM
 
-mkdir "$fixture/cli" "$fixture/home" "$fixture/project with spaces" "$fixture/outside"
+mkdir "$fixture/cli" "$fixture/home" "$fixture/project with spaces" "$fixture/outside" "$fixture/bin" "$fixture/recipes"
+mkdir "$fixture/recipes/cmake" "$fixture/recipes/example-tool"
 cp "$repo/src/shly" "$repo/src/shly.sh" "$fixture/cli/"
 chmod +x "$fixture/cli/shly"
 cli=$fixture/cli/shly
 
-# Use the actual CLI, stores, and launchers with an offline CMake download.
-cat >> "$fixture/cli/shly.sh" <<'EOF'
+# Serve recipe files from fixtures while exercising the default HTTPS lookup.
+unset SHLY_RECIPE_SOURCE
+SHLY_TEST_RECIPES=$fixture/recipes
+export SHLY_TEST_RECIPES
+cat > "$fixture/bin/curl" <<'EOF'
+#!/bin/sh
+for url do :; done
+case $url in
+    https://raw.githubusercontent.com/jordanschupbach/shly/main/recipes/*)
+        cat "$SHLY_TEST_RECIPES/${url#*/main/recipes/}"
+        ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$fixture/bin/curl"
+PATH=$fixture/bin:$PATH
+export PATH
 
-shly__download_cmake() (
+printf '%s\n' 4.5.0+shly.1 > "$fixture/recipes/cmake/version"
+cat > "$fixture/recipes/cmake/4.5.0+shly.1.sh" <<'EOF'
+shly_recipe_install() (
     [ "${SHLY_TEST_FAIL_DOWNLOAD-}" != 1 ] || exit 23
-    mkdir "$1/bin" || exit 1
+    mkdir -p "$1/bin" "$1/lib/shly/artifact" || exit 1
     printf '%s\n' '#!/bin/sh' \
         "printf '%s\\n' '$SHLY_TEST_FLAVOR' \"\$@\"" > "$1/bin/cmake" || exit 1
-    chmod +x "$1/bin/cmake" || exit 1
-    printf '%s\n' "$1/bin/cmake"
+    chmod +x "$1/bin/cmake"
 )
+EOF
+printf '%s\n' 1.0 > "$fixture/recipes/example-tool/version"
+cat > "$fixture/recipes/example-tool/1.0.sh" <<'EOF'
+shly_recipe_install() {
+    mkdir -p "$1/bin" &&
+        printf '%s\n' '#!/bin/sh' 'printf "%s\n" custom' > "$1/bin/example-tool" &&
+        chmod +x "$1/bin/example-tool"
+}
 EOF
 
 HOME=$fixture/home
@@ -90,6 +115,8 @@ status=0
 cd "$fixture/outside"
 [ "$("$cli" run cmake --version)" = 'user
 --version' ]
+SHLY_RECIPE_SOURCE=$fixture/recipes "$cli" install example-tool --local >/dev/null
+[ "$("$cli" run example-tool)" = custom ]
 
 # A project installation can also initialize a directory on its own.
 SHLY_TEST_FLAVOR=new-project "$cli" install cmake --project >/dev/null

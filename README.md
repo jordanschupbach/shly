@@ -108,8 +108,9 @@ If `shly.env` already exists, `init` exits with an error and preserves the file.
 
 ### Install and select tools
 
-On Linux and macOS, `shly install` supports CMake and GNU Make using the bundled
-installers. Choose one scope:
+On Linux and macOS, `shly install` fetches the requested package's recipe from
+the [shly Git repository](recipes/). The repository includes recipes for CMake
+and GNU Make. Choose one scope:
 
 ```sh
 shly install cmake --project
@@ -139,6 +140,27 @@ shly which cmake
 shly run cmake --version
 ```
 
+### Recipes
+
+Each package has a directory under `recipes/`. Its `version` file contains the
+current recipe version on one line. The matching `<version>.sh` file defines the
+POSIX shell function `shly_recipe_install PREFIX`, which installs the package
+and provides its executable at `PREFIX/bin/<package>`. For example, see the
+[CMake recipe](recipes/cmake/4.5.0%2Bshly.1.sh) and [Make recipe](recipes/make/4.4.1%2Bshly.1.sh).
+Publish a new version when changing a recipe and keep older files available
+for projects that declare them. Recipes can use `shly__extract_archive URL
+SHA256 DIRECTORY [MEMBER...]` to download and verify archives.
+
+By default, shly uses `curl` to read the raw files from the repository's `main`
+branch. Set `SHLY_RECIPE_SOURCE` to the absolute path of a local `recipes/`
+directory or to an HTTPS URL that serves the raw recipe files. For example,
+use a GitHub raw URL ending in `/<commit>/recipes` to select a fixed revision.
+Recipes run as the account invoking shly, so use a repository you trust.
+
+```sh
+SHLY_RECIPE_SOURCE="$PWD/recipes" shly install cmake --project
+```
+
 ## Examples
 
 `shly_has_executable` checks for an executable file on `PATH` or at an explicit
@@ -157,10 +179,10 @@ Source shly, pick a user-owned installation prefix, and install CMake there.
 ```sh
 . ./src/shly.sh
 prefix="$HOME/.local"
-shly_install_cmake "$prefix" && "$prefix/bin/cmake" --version
+shly_install_recipe "$prefix" cmake@4.5.0+shly.1 && "$prefix/bin/cmake" --version
 ```
 
-`shly_install_cmake` exposes CMake at `PREFIX/bin/cmake` and reuses it on
+The CMake recipe exposes CMake at `PREFIX/bin/cmake` and reuses it on
 subsequent calls. It downloads and verifies a Kitware binary for x86-64 or
 arm64 Linux or macOS.
 The download path requires `curl`, a `tar` that can unpack gzip archives, and
@@ -190,8 +212,8 @@ current user owns it. Store operations run without root access.
 
 ```sh
 . ./src/shly.sh
-shly_store_install cmake@bootstrap-1 shly_install_cmake
-shly_env_define build cmake@bootstrap-1
+shly_store_install cmake@4.5.0+shly.1 shly_install_recipe cmake@4.5.0+shly.1
+shly_env_define build cmake@4.5.0+shly.1
 shly_env_run build cmake --version
 ```
 
@@ -228,8 +250,8 @@ shly_env_run run my-project
 
 [shly.env](shly.env) declares this repository's `default` environment with GNU
 Make 4.4.1 and CMake 4.5.0. The first run installs missing packages into the
-user store through `shly_install_make` and `shly_install_cmake`. Both installers
-verify their downloads. On x86-64 and arm64 Linux, shly installs Make and its
+user store through `shly_install_recipe`. Both recipes verify their downloads.
+On x86-64 and arm64 Linux, shly installs Make and its
 musl loader from Alpine packages. On macOS, shly builds Make from GNU's source
 archive with a local C compiler. CMake uses Kitware's binary distribution, with
 a host glibc launcher on Linux systems that need it.
@@ -238,7 +260,7 @@ Run a command from the repository root with POSIX `sh`.
 
 ```sh
 . ./src/shly.sh
-shly_env_run_file ./shly.env default sh examples/has_build_tool.sh
+SHLY_RECIPE_SOURCE="$PWD/recipes" shly_env_run_file ./shly.env default sh examples/has_build_tool.sh
 ```
 
 With direnv, run `direnv allow .` to load the same `default` environment when

@@ -1,25 +1,28 @@
 #!/bin/sh
 set -eu
 
-. "$(dirname "$0")/../src/shly.sh"
+repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/src/shly.sh"
+SHLY_RECIPE_SOURCE=$repo/recipes
 
 fixture=$(shly__work_dir "${TMPDIR:-/tmp}")
 trap 'rm -rf "$fixture"' 0
 trap 'exit 1' HUP INT TERM
 
 mkdir "$fixture/bin" "$fixture/package" "$fixture/package/bin" "$fixture/source"
-for utility in mkdir ln rm; do
+for utility in cat mkdir ln rm sh uname; do
     ln -s "$(command -v "$utility")" "$fixture/bin/$utility"
 done
 touch "$fixture/source/CMakeLists.txt"
 
-shly__download_cmake() {
+shly__extract_archive() (
     printf '%s\n' download >> "$fixture/log" || return 1
-    mkdir "$1/bin" || return 1
     [ "${SHLY_TEST_FAIL_DOWNLOAD-}" != 1 ] || return 1
-    ln -s "$fixture/package/bin/cmake" "$1/bin/cmake" || return 1
-    printf '%s\n' "$1/bin/cmake"
-}
+    archive=${1##*/}
+    directory=$3/${archive%.tar.gz}
+    case $archive in *macos*) directory=$directory/CMake.app/Contents ;; esac
+    mkdir -p "$directory/bin" && ln -s "$fixture/package/bin/cmake" "$directory/bin/cmake"
+)
 
 cat > "$fixture/package/bin/cmake" <<'EOF'
 #!/bin/sh
