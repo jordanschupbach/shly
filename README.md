@@ -106,6 +106,39 @@ Run `shly init` in your project directory to create a `shly.env` with an empty
 `default` environment. Edit it to [declare your project’s tools](#project-environments).
 If `shly.env` already exists, `init` exits with an error and preserves the file.
 
+### Install and select tools
+
+On Linux and macOS, `shly install` supports CMake and GNU Make using the bundled
+installers. Choose one scope:
+
+```sh
+shly install cmake --project
+shly install cmake --local
+shly install cmake --global
+```
+
+- `--project` installs under `.shly` in the current directory and adds the
+  pinned package to the `default` environment in `shly.env`. It creates the
+  file if needed. A managed entry takes precedence over a package of the same
+  name in the hand-written default environment. Commit `shly.env` to share the
+  declaration. Keep the `.shly` store out of version control.
+- `--local` installs into `$HOME/.local`, with commands in `$HOME/.local/bin`.
+- `--global` installs into `/usr/local`, with commands in `/usr/local/bin`.
+  Run it with an account that can write there. Set `SHLY_GLOBAL_PREFIX` to
+  use a different shared prefix.
+
+`shly which` prints the selected executable. `shly run` uses the same search
+order and passes the resulting `PATH` to the program and its subprocesses.
+They search the default environment of the nearest `shly.env` in the current
+directory or its parents, then the user prefix, the global prefix, and the
+rest of `PATH`. Project environment files are trusted shell code and may
+install missing declared dependencies when loaded.
+
+```sh
+shly which cmake
+shly run cmake --version
+```
+
 ## Examples
 
 `shly_has_executable` checks for an executable file on `PATH` or at an explicit

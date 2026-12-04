@@ -3,7 +3,17 @@
 shly_help() {
     printf '%s\n' 'Usage: shly <command>' '' \
         '  help    Show this help' \
-        '  init    Create shly.env in the current directory'
+        '  init    Create shly.env in the current directory' \
+        '  install PACKAGE --project|--local|--global' \
+        '          Install cmake or make into the selected scope' \
+        '  which PROGRAM       Print the selected executable path' \
+        '  run PROGRAM [ARGS]  Run with project, user, and global tools on PATH'
+}
+
+shly_write_project() {
+    # shellcheck disable=SC2016
+    printf '%s\n' '# Project environment definitions.' \
+        'shly_project_environment() { [ "$1" = default ]; }'
 }
 
 shly_init() (
@@ -12,14 +22,146 @@ shly_init() (
         exit 1
     fi
     set -C
-    # shellcheck disable=SC2016
-    printf '%s\n' '# Project environment definitions.' \
-        'shly_project_environment() { [ "$1" = default ]; }' > shly.env || exit 1
+    shly_write_project > shly.env || exit 1
     printf '%s\n' 'Created shly.env.'
+)
+
+shly_load_library() {
+    shly_library=$(dirname "$0")/shly.sh
+    if [ ! -r "$shly_library" ]; then
+        printf 'Cannot read the shly library at %s\n' "$shly_library" >&2
+        return 1
+    fi
+    # shellcheck source=src/shly.sh
+    . "$shly_library"
+}
+
+shly_prefix() {
+    case $1 in
+        --local) scope_prefix=${HOME:+$HOME/.local} ;;
+        --global) scope_prefix=${SHLY_GLOBAL_PREFIX:-/usr/local} ;;
+    esac
+    case $scope_prefix in
+        *:*|*'
+'*) ;;
+        /*) printf '%s\n' "${scope_prefix%/}"; return 0 ;;
+    esac
+    printf 'Expected an absolute directory without a colon or newline for %s.\n' "$1" >&2
+    return 2
+}
+
+shly_install_project_package() (
+    project=$(pwd -P) || exit 1
+    file=${project%/}/shly.env
+    SHLY_STORE_DIR=${project%/}/.shly
+    export SHLY_STORE_DIR
+    store=$(shly__store_root create) || exit "$?"
+    prefix=$(shly_store_install "$@") || exit "$?"
+    program=${1%%@*}
+    shly_has_executable "$prefix/bin/$program" || exit 1
+
+    lock=$store/.environment-lock
+    if ! mkdir -m 700 "$lock"; then
+        printf 'Cannot lock the project environment at %s\n' "$lock" >&2
+        exit 1
+    fi
+    trap 'rm -f "$lock/shly.env" "$lock/template"; rmdir "$lock"' 0
+    trap 'exit 1' HUP INT TERM
+
+    if [ -L "$file" ] || { [ -e "$file" ] && { [ ! -f "$file" ] || [ ! -w "$file" ]; }; }; then
+        printf 'Cannot update the project environment at %s\n' "$file" >&2
+        exit 1
+    fi
+    if [ -f "$file" ]; then
+        source_file=$file
+        cp -p "$file" "$lock/shly.env" || exit 1
+    else
+        source_file=$lock/template
+        shly_write_project > "$source_file" || exit 1
+    fi
+
+    declaration="shly_project_package $1 $2 || return \$? # shly-managed"
+    awk -v program="$program" -v declaration="$declaration" '
+        NR == 1 && /^#!/ { print; next }
+        !inserted { print declaration; inserted = 1 }
+        /^shly_project_package / && index($2, program "@") == 1 && $NF == "shly-managed" { next }
+        { print }
+        END { if (!inserted) print declaration }
+    ' "$source_file" > "$lock/shly.env" && sh -n "$lock/shly.env" || exit 1
+
+    if ! cmp -s "$file" "$lock/shly.env"; then
+        mv -f "$lock/shly.env" "$file" || exit 1
+    fi
+    printf '%s\n' "$prefix/bin/$program"
+)
+
+shly_install() (
+    case $1 in
+        cmake) package_id=cmake@4.5.0+shly.1; installer=shly_install_cmake ;;
+        make) package_id=make@4.4.1+shly.1; installer=shly_install_make ;;
+        *) printf 'Unknown shly package: %s\n' "$1" >&2; exit 2 ;;
+    esac
+    shly_load_library || exit 1
+    case $2 in
+        --project) shly_install_project_package "$package_id" "$installer"; exit "$?" ;;
+        --local|--global) prefix=$(shly_prefix "$2") || exit "$?" ;;
+        *) shly_help >&2; exit 2 ;;
+    esac
+    if [ "$2" = --global ]; then
+        umask 022
+        shly__public_install=1 "$installer" "$prefix" || exit "$?"
+    else
+        "$installer" "$prefix" || exit "$?"
+    fi
+    printf '%s\n' "$prefix/bin/$1"
+)
+
+shly_project_path() (
+    directory=$(pwd -P) || exit 1
+    while :; do
+        file=${directory%/}/shly.env
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            cd "$directory" && shly_env_file_path "$file" default
+            exit "$?"
+        fi
+        [ "$directory" != / ] || exit 0
+        directory=${directory%/*}
+        directory=${directory:-/}
+    done
+)
+
+shly_resolve() (
+    operation=$1
+    shift
+    case $1 in
+        ''|-*|*/*) printf 'Expected a program name, got: %s\n' "$1" >&2; exit 2 ;;
+    esac
+    shly_load_library || exit 1
+    project_path=$(shly_project_path) || exit "$?"
+    global_prefix=$(shly_prefix --global) || exit "$?"
+    local_path=
+    if [ -n "${HOME-}" ]; then
+        local_prefix=$(shly_prefix --local) || exit "$?"
+        local_path=$local_prefix/bin:
+    fi
+    PATH=${project_path:+$project_path:}$local_path$global_prefix/bin${PATH+:$PATH}
+    export PATH
+    executable=$(shly__find_executable "$1") || {
+        printf 'Executable not found: %s\n' "$1" >&2
+        exit 127
+    }
+    if [ "$operation" = which ]; then
+        printf '%s\n' "$executable"
+    else
+        shift
+        exec "$executable" "$@"
+    fi
 )
 
 case $#:${1-} in
     0:|1:help|1:--help|1:-h) shly_help ;;
     1:init) shly_init ;;
+    3:install) shly_install "$2" "$3" ;;
+    2:which|[2-9]:run|[1-9][0-9]*:run) shly_resolve "$@" ;;
     *) shly_help >&2; exit 2 ;;
 esac

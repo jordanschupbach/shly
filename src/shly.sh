@@ -2,11 +2,15 @@
 # checked directly as a file path.
 # Usage: shly_has_executable NAME_OR_PATH
 # Returns 0 if found, 1 if unavailable, or 2 for invalid arguments.
-shly_has_executable() (
+shly_has_executable() {
+    shly__find_executable "$@" >/dev/null
+}
+
+shly__find_executable() (
     [ "$#" -eq 1 ] || return 2
     case $1 in
         ''|-*) return 2 ;;
-        */*) [ -f "$1" ] && [ -x "$1" ]; return $? ;;
+        */*) [ -f "$1" ] && [ -x "$1" ] && printf '%s\n' "$1"; return $? ;;
     esac
 
     [ "${PATH+x}" ] || return 1
@@ -15,7 +19,8 @@ shly_has_executable() (
         directory=${remaining_path%%:*}
         candidate=${directory:-.}/$1
         if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-            return 0
+            printf '%s\n' "$candidate"
+            return "$?"
         fi
 
         case $remaining_path in
@@ -239,30 +244,45 @@ shly_env_file_path() (
     fi
     case $1 in
         /*) configuration=$1 ;;
-        *) configuration=./$1 ;;
+        *) configuration=$PWD/$1 ;;
     esac
     if [ ! -f "$configuration" ] || [ ! -r "$configuration" ]; then
         printf 'Cannot read shly environment file: %s\n' "$configuration" >&2
         exit 1
     fi
     shly__requested_environment=$2
+    shly__project_names=' '
+    shly__project_bins=
 
     shly_project_environment() {
         printf '%s\n' 'The environment file must define shly_project_environment.' >&2
         return 1
     }
     shly_env_package() {
+        case $shly__project_names in
+            *" ${1%%@*} "*) return 0 ;;
+        esac
         shly_store_install "$@" >/dev/null || return "$?"
         printf '%s\n' "$1"
+    }
+    shly_project_package() {
+        [ "$shly__requested_environment" = default ] || return 0
+        shly__project_prefix=$(SHLY_STORE_DIR=${configuration%/*}/.shly shly_store_install "$@") || return "$?"
+        shly__project_bins=${shly__project_bins:+$shly__project_bins:}$shly__project_prefix/bin
+        shly__project_names="$shly__project_names${1%%@*} "
     }
 
     . "$configuration" >&2 || exit "$?"
     package_ids=$(shly_project_environment "$shly__requested_environment") || exit "$?"
     if [ -n "$package_ids" ]; then
         store=$(shly__store_root) || exit 1
-        shly__environment_bins "$store" "$shly__requested_environment" <<EOF
+        environment_bins=$(shly__environment_bins "$store" "$shly__requested_environment" <<EOF
 $package_ids
 EOF
+        ) || exit "$?"
+        printf '%s\n' "${shly__project_bins:+$shly__project_bins:}$environment_bins"
+    elif [ -n "$shly__project_bins" ]; then
+        printf '%s\n' "$shly__project_bins"
     fi
 )
 
@@ -402,6 +422,9 @@ shly_install_make() (
     # Recursive make recipes invoke MAKE through PATH, even for prefixes with spaces.
     shly__write_launcher "$launcher" "$directory/bin" "$directory/$loader" --argv0 make \
         "$directory/usr/bin/make" && "$launcher" --version >/dev/null || exit 1
+    if [ "${shly__public_install-}" = 1 ]; then
+        chmod 755 "$directory" || exit 1
+    fi
 
     published=1
     if ! ln -s "$launcher" "$prefix/bin" 2>/dev/null; then
@@ -511,6 +534,9 @@ shly_install_cmake() (
             printf '%s\n' 'The downloaded CMake executable could not run on this system.' >&2
             exit 1
         fi
+    fi
+    if [ "${shly__public_install-}" = 1 ]; then
+        chmod 755 "$directory" || exit 1
     fi
 
     # Publish only after CMake runs. Another installer may win this race.

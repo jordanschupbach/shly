@@ -22,6 +22,9 @@
               runHook preInstall
               install -Dm755 shly "$out/bin/shly"
               install -Dm644 shly.sh "$out/share/shly/shly.sh"
+              substituteInPlace "$out/bin/shly" \
+                --replace-fail 'shly_library=$(dirname "$0")/shly.sh' \
+                "shly_library=$out/share/shly/shly.sh"
               runHook postInstall
             '';
 
