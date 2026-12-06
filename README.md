@@ -92,6 +92,10 @@ the installer preserves it and prints the line to add to your existing startup
 script. Windows uses the native batch library in `src/shly.cmd`; it does not
 require PowerShell, WSL, Git Bash, or an additional shell.
 
+From a checkout on Windows with `just` installed, run `just install` to invoke
+the same `install.cmd` installer. It downloads shly from `main` and installs it
+for your user account. Open a new Command Prompt after installation.
+
 #### Windows commands and library
 
 From a checkout, run `src\shly.cmd help` in Command Prompt. In another batch

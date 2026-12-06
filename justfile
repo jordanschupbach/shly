@@ -1,3 +1,5 @@
+set windows-shell := ["cmd.exe", "/d", "/s", "/c"]
+
 # Run all POSIX shell unit tests.
 test:
     #!/bin/sh
@@ -16,3 +18,8 @@ test:
         exit 1
     fi
     exit "$status"
+
+# Run the Windows user installer.
+[windows]
+install:
+    @call install.cmd
