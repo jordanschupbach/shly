@@ -89,8 +89,76 @@ curl.exe -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/inst
 Open a new Command Prompt to use `shly`. Your user AutoRun setting adds
 `%LOCALAPPDATA%\shly` to `PATH`. If you already have a user AutoRun command,
 the installer preserves it and prints the line to add to your existing startup
-script. Project environments run through the POSIX shell library on Linux
-and macOS.
+script. Windows uses the native batch library in `src/shly.cmd`; it does not
+require PowerShell, WSL, Git Bash, or an additional shell.
+
+#### Windows commands and library
+
+From a checkout, run `src\shly.cmd help` in Command Prompt. In another batch
+script, use `call` so control returns to your script:
+
+```bat
+call src\shly.cmd shly_has_executable cmake
+if errorlevel 1 echo CMake is unavailable.
+
+set "SHLY_RECIPE_SOURCE=%CD%\recipes"
+call src\shly.cmd install cmake --project
+call src\shly.cmd run cmake --version
+```
+
+The native commands are `help`, `init`, `install`, `uninstall`, `which`, and
+`run`. The bundled Windows recipe currently supports CMake on x86, x64, and
+ARM64. Other bundled recipes remain Linux/macOS-only; Windows never attempts
+to execute their `.sh` files. CMake downloads use the Windows-provided
+`curl.exe`, `certutil.exe`, and `tar.exe`, with pinned SHA-256 checksums.
+
+`init` creates `shly.windows.env`, a data file containing one pinned
+`NAME@VERSION` per line. Blank lines and lines starting with `#` are ignored.
+It lives alongside the POSIX `shly.env`, so a checkout can support both systems.
+`install --project` installs into the current directory's `.shly` store and
+updates its Windows manifest. `which` and `run` search upward for the nearest
+Windows manifest, then select its tools before the user and global environments
+and the inherited `PATH`. Command Prompt's current-directory lookup also applies.
+
+The user store defaults to `%LOCALAPPDATA%\shly\store`; override it with an
+absolute `SHLY_STORE_DIR`. Global installs use `%ProgramData%\shly`, or
+`SHLY_GLOBAL_PREFIX` when set. Global writes require permission to that directory.
+Tools are selected through `shly run`; installation does not change the system
+`PATH`. Uninstall removes the selected manifest entry and keeps cached payloads.
+
+Native library operations use the same `shly_` names, passed as the first
+argument to `shly.cmd`:
+
+```bat
+call src\shly.cmd shly_store_install demo@1.0 "%CD%\install-demo.cmd"
+call src\shly.cmd shly_env_define build demo@1.0
+call src\shly.cmd shly_env_run build demo "argument with spaces"
+call src\shly.cmd shly_env_file_path shly.windows.env default
+call src\shly.cmd shly_env_run_file shly.windows.env default cmake --version
+call src\shly.cmd shly_install_cmake "%CD%\tools"
+call src\shly.cmd shly_install_cmake_project . "%CD%\tools"
+```
+
+An installer callback is a batch file or executable taking `PREFIX` followed
+by optional arguments. It must return a nonzero exit status on failure. Store
+installs print the permanent prefix, reuse completed packages, and lock each
+package during installation. Failed payloads remain unpublished for an
+idempotent retry. An interrupted process can leave a `.lock` directory; inspect
+it and confirm no installer is running before manually removing it.
+
+Windows recipes are trusted `<version>.cmd` files next to the corresponding
+`version` file in `SHLY_RECIPE_SOURCE`. They receive `PREFIX` and must install
+`PREFIX\bin\<package>` with an executable extension from `PATHEXT`. Recipes can
+invoke the library using `call "%SHLY_CMD_LIBRARY%" shly_FUNCTION ...`; the
+`shly__download_verified URL SHA256 FILE` helper verifies a download before
+publishing it, and also accepts `sha512:HASH`. Standard batch quoting and escaping
+rules apply to paths and command arguments. Batch callbacks run in a child
+Command Prompt, and library calls keep environment changes local. CMake project
+builds retain their temporary tree and print its location for inspection.
+
+Run the offline Windows tests with `cmd.exe /d /c test\shly_windows.cmd`.
+The optional `test\shly_windows_cmake.cmd` test downloads and runs the real
+CMake release and builds a small project without a compiler.
 
 Both commands install for your user account. Run the same command again to
 update shly from `main`.
