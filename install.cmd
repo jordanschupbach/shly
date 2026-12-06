@@ -8,7 +8,8 @@ mkdir "%staging%" || exit /b 1
 
 set "url=https://raw.githubusercontent.com/jordanschupbach/shly/main/src/shly.cmd"
 "%SystemRoot%\System32\curl.exe" -q --proto "=https" --proto-redir "=https" -fsSL -o "%staging%\shly.cmd" "%url%" || goto failed
-if exist "%install_dir%\shly.cmd\." goto failed
+for %%F in ("%install_dir%\shly.cmd") do set "target_attributes=%%~aF"
+if "%target_attributes:~0,1%"=="d" goto failed
 move /y "%staging%\shly.cmd" "%install_dir%\shly.cmd" >nul || goto failed
 
 set "key=HKCU\Software\Microsoft\Command Processor"
@@ -30,7 +31,8 @@ echo Installed shly at "!install_dir!\shly.cmd". Your existing Command Prompt Au
 echo To load shly at startup, add this line to your existing startup script:
 echo     call "%%LOCALAPPDATA%%\shly\shly.cmd"
 endlocal
-goto failed
+call :cleanup
+exit /b 0
 
 :register
 "%SystemRoot%\System32\reg.exe" add "%key%" /v AutoRun /t REG_EXPAND_SZ /d "if exist \"%%LOCALAPPDATA%%\shly\shly.cmd\" \"%%LOCALAPPDATA%%\shly\shly.cmd\"" <nul >nul || goto failed
