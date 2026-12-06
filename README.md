@@ -86,7 +86,27 @@ Paste this command into Command Prompt on a Windows installation with the
 curl.exe -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/install.cmd -o "%TEMP%\shly-install.cmd" && "%TEMP%\shly-install.cmd"
 ```
 
-Open a new Command Prompt to use `shly`. Your user AutoRun setting calls
+The installer adds `%LOCALAPPDATA%\shly` to your Windows user `PATH`, so
+PowerShell can find `shly.cmd` as well as Command Prompt. It preserves existing
+user `PATH` entries and saves the original environment registry settings in
+`%LOCALAPPDATA%\shly\environment-backup.reg`. When PowerShell is installed, setup
+also adds a PATH hook to the per-user, all-hosts `profile.ps1` files for Windows
+PowerShell and PowerShell 7 in your Documents directory, including redirected
+Documents folders. Existing profile content and encoding are preserved, with a
+`.shly.bak` backup before the first edit. Reinstalling does not duplicate hooks.
+The batch library itself does not require PowerShell.
+
+Open a new PowerShell session to load the profile hook. Sessions started with
+`-NoProfile` use the inherited PATH instead. For other shells, restart your
+terminal application; if it still inherits the old `PATH`, sign out of Windows
+and sign back in. To use shly immediately in an existing PowerShell session:
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\shly;$env:Path"
+shly help
+```
+
+Your Command Prompt user AutoRun setting also calls
 `%LOCALAPPDATA%\shly\startup.cmd`, which loads shly and then runs your previous
 AutoRun command, if any. The installer saves the original registry configuration
 in `%LOCALAPPDATA%\shly\autorun-backup.reg` before replacing an existing hook.
@@ -96,7 +116,7 @@ require PowerShell, WSL, Git Bash, or an additional shell.
 
 From a checkout on Windows with `just` installed, run `just install` to invoke
 the same `install.cmd` installer. It downloads shly from `main` and installs it
-for your user account. Open a new Command Prompt after installation.
+for your user account. Restart your terminal application after installation.
 
 #### Windows commands and library
 
@@ -167,6 +187,8 @@ The optional `test\shly_windows_cmake.cmd` test downloads and runs the real
 CMake release and builds a small project without a compiler.
 `test\shly_windows_tinycc.cmd` downloads TinyCC, compiles and runs a C program
 using the bundled C and Windows headers, and checks the `tcc` alias and `-run`.
+Run `powershell.exe -NoProfile -File test\shly_powershell_profile.ps1` to test
+profile creation, encoding preservation, and repeated installation offline.
 
 Install TinyCC with `shly install tinycc --project` and compile with
 `shly run tinycc -o hello.exe hello.c`. The `tcc` command is also available through
