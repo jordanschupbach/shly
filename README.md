@@ -86,10 +86,12 @@ Paste this command into Command Prompt on a Windows installation with the
 curl.exe -qfsSL https://raw.githubusercontent.com/jordanschupbach/shly/main/install.cmd -o "%TEMP%\shly-install.cmd" && "%TEMP%\shly-install.cmd"
 ```
 
-Open a new Command Prompt to use `shly`. Your user AutoRun setting adds
-`%LOCALAPPDATA%\shly` to `PATH`. If you already have a user AutoRun command,
-the installer preserves it and prints the line to add to your existing startup
-script. Windows uses the native batch library in `src/shly.cmd`; it does not
+Open a new Command Prompt to use `shly`. Your user AutoRun setting calls
+`%LOCALAPPDATA%\shly\startup.cmd`, which loads shly and then runs your previous
+AutoRun command, if any. The installer saves the original registry configuration
+in `%LOCALAPPDATA%\shly\autorun-backup.reg` before replacing an existing hook.
+Reinstalling reuses the startup script without adding duplicate calls.
+Windows uses the native batch library in `src/shly.cmd`; it does not
 require PowerShell, WSL, Git Bash, or an additional shell.
 
 From a checkout on Windows with `just` installed, run `just install` to invoke
