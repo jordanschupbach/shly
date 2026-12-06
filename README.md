@@ -107,9 +107,9 @@ call src\shly.cmd run cmake --version
 ```
 
 The native commands are `help`, `init`, `install`, `uninstall`, `which`, and
-`run`. The bundled Windows recipe currently supports CMake on x86, x64, and
-ARM64. Other bundled recipes remain Linux/macOS-only; Windows never attempts
-to execute their `.sh` files. CMake downloads use the Windows-provided
+`run`. Bundled Windows recipes support CMake on x86, x64, and ARM64, and
+TinyCC on x86 and x64. Other bundled recipes remain Linux/macOS-only; Windows never
+attempts to execute their `.sh` files. Release downloads use the Windows-provided
 `curl.exe`, `certutil.exe`, and `tar.exe`, with pinned SHA-256 checksums.
 
 `init` creates `shly.windows.env`, a data file containing one pinned
@@ -159,6 +159,15 @@ builds retain their temporary tree and print its location for inspection.
 Run the offline Windows tests with `cmd.exe /d /c test\shly_windows.cmd`.
 The optional `test\shly_windows_cmake.cmd` test downloads and runs the real
 CMake release and builds a small project without a compiler.
+`test\shly_windows_tinycc.cmd` downloads TinyCC, compiles and runs a C program
+using the bundled C and Windows headers, and checks the `tcc` alias and `-run`.
+
+Install TinyCC with `shly install tinycc --project` and compile with
+`shly run tinycc -o hello.exe hello.c`. The `tcc` command is also available through
+`shly run tcc`. The recipe preserves the complete upstream distribution, including
+headers, libraries, and documentation. It uses the official TinyCC 0.9.27 Windows
+release and requires no existing compiler. There is no native ARM64 Windows
+archive in this release.
 
 Both commands install for your user account. Run the same command again to
 update shly from `main`.
